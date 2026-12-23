@@ -2,27 +2,26 @@
 <#
   内存减负工具（精简版）
   ------------------------------------------------------------
-  白名单只保留：
-    - 远控软件（ToDesk、向日葵、UU远程、TeamViewer、AnyDesk、RustDesk 等）
-    - 杀毒软件（卡巴斯基、火绒、360、电脑管家等）
-    - 壁纸引擎（Wallpaper Engine 等）
-    - 系统组件 / 驱动组件 / 电脑自带组件
-  同类检测到多个时，让你选择保留哪一个（可多选，直接回车=全部保留）。
+  两种模式：
+    普通减负：只保留 手机互联软件 / 远控软件 / 杀毒软件 / 系统与驱动组件，
+              其他第三方软件（含壁纸引擎、模拟器、未选中的远控/杀毒）永久关闭。
+    游戏模式：只保留杀毒软件，其余（含远控、手机互联、壁纸、游戏平台等）
+              全部临时关闭，记录到 state.json，下次登录自动恢复。
 
-  其他第三方软件（含未选中的远控/杀毒/壁纸）：
-    服务停用并禁用、计划任务禁用、开机自启移除、商店应用启动关闭、
-    无窗口后台进程结束 —— 永久关闭，不恢复。
-
-  手机驱动 / 手机助手（OPPO 互联、Apple 移动设备、华为 HiSuite、小米、vivo、
-  三星、爱思助手、adb 等）：
-    临时关闭，记录到 state.json，并登记计划任务在下次登录时自动恢复。
+  远控白名单：ToDesk、向日葵 AweSun、UU远程（GameViewer）、TeamViewer、
+              AnyDesk、RustDesk 等；同类多个时让你选保留哪个（回车=全保留）。
+  手机互联（OPPO 互联、Apple 移动设备、华为 HiSuite、小米、vivo、三星、
+  爱思助手、adb 等）：临时关闭，下次登录自动恢复。
 
   用法：双击 内存减负工具.exe（自动申请管理员权限）
+  命令行：ram-tool.ps1 -Mode Game / -Mode Normal / -DryRun
   登录自动恢复：计划任务调用 powershell -File ram-tool.ps1 -Restore
 #>
 param(
   [switch]$Restore,
-  [switch]$DryRun
+  [switch]$DryRun,
+  [ValidateSet('Normal','Game')]
+  [string]$Mode = ''
 )
 
 $ErrorActionPreference = 'Continue'
@@ -32,13 +31,12 @@ $logFile = Join-Path $scriptDir 'restore.log'
 $AutoRestoreTask = 'RamCleaner-AutoRestore'
 
 # ================= 白名单产品目录 =================
-# Kind: Remote=远控 / AV=杀毒 / Wallpaper=壁纸引擎 / Phone=手机驱动（临时关闭，重启自动恢复）
+# Kind: Remote=远控 / AV=杀毒 / Phone=手机互联（临时关闭，重启自动恢复）
 $Products = @(
   # --- 远控 ---
   @{ Kind='Remote'; Name='ToDesk';               Pat=@('*ToDesk*') },
   @{ Kind='Remote'; Name='向日葵（AweSun）';     Pat=@('*AweSun*','*Sunlogin*','*Oray\*','*向日葵*') },
   @{ Kind='Remote'; Name='UU远程';               Pat=@('*UU远程*','*UURemote*','*UU Remote*','*NetEase\UU*','*uu_remote*','*UURemoteService*','*GameViewer*','*\UU\*') },
-  @{ Kind='Remote'; Name='MuMu 远程';            Pat=@('*MuMuRemote*') },
   @{ Kind='Remote'; Name='TeamViewer';           Pat=@('*TeamViewer*') },
   @{ Kind='Remote'; Name='AnyDesk';              Pat=@('*AnyDesk*') },
   @{ Kind='Remote'; Name='RustDesk';             Pat=@('*RustDesk*') },
@@ -61,10 +59,7 @@ $Products = @(
   @{ Kind='AV'; Name='Trend Micro';              Pat=@('*Trend Micro*','*TrendMicro*') },
   @{ Kind='AV'; Name='金山毒霸';                 Pat=@('*Kingsoft*','*金山毒霸*','*kxetray*','*kxescore*') },
   @{ Kind='AV'; Name='瑞星';                     Pat=@('*Rising*','*瑞星*') },
-  # --- 壁纸引擎 ---
-  @{ Kind='Wallpaper'; Name='Wallpaper Engine'; Pat=@('*wallpaper_engine*','*Wallpaper Engine*','*wallpaper32*','*wallpaper64*','*wallpaperui*','*wallpaperservice*') },
-  @{ Kind='Wallpaper'; Name='Lively Wallpaper'; Pat=@('*Lively*') },
-  # --- 手机驱动 / 手机助手（临时关闭，重启登录后自动恢复） ---
+  # --- 手机互联 / 手机助手（临时关闭，重启登录后自动恢复） ---
   @{ Kind='Phone'; Name='OPPO 互联';             Pat=@('*Oppo Connect*','*O+Connect*','*Oplus*','*OppoConnect*','*devicespace*','*com.oplus*') },
   @{ Kind='Phone'; Name='Apple 移动设备';        Pat=@('*Apple Mobile Device*','*AppleMobileDevice*','*usbmuxd*','*iPod Service*','*Mobile Device Support*') },
   @{ Kind='Phone'; Name='华为 HiSuite';          Pat=@('*HiSuite*','*HuaweiHiSuite*') },
@@ -85,7 +80,7 @@ $KeepPathPatterns = @(
 # 也一律按"疑似远控"跳过，绝不停用、绝不结束进程（防止品牌改名 / 换壳被误杀）。
 $RemoteGuardPatterns = @(
   '*ToDesk*','*AweSun*','*Sunlogin*','*Oray*','*向日葵*','*远程控制*','*远程协助*','*远程桌面*',
-  '*UURemote*','*UU远程*','*uu_remote*','*GameViewer*','*MuMuRemote*','*TeamViewer*','*AnyDesk*',
+  '*UURemote*','*UU远程*','*uu_remote*','*GameViewer*','*TeamViewer*','*AnyDesk*',
   '*RustDesk*','*Parsec*','*Splashtop*','*TightVNC*','*RealVNC*','*UltraVNC*','*winvnc*','*tvnserver*',
   '*Sangfor*','*EasyConnect*','*AnyViewer*','*AirDroid*','*DeskIn*','*ZohoAssist*','*GoToAssist*',
   '*LogMeIn*','*remoting_host*','*向日葵*','*NetEase\UU*','*\UU\*'
@@ -389,6 +384,10 @@ function Get-Snapshot {
   $anc = Get-AncestorPids
   $all = @()
   try { $all = @(Get-Process -ErrorAction SilentlyContinue) } catch { }
+  $procByPid = @{}
+  foreach ($w in $all) { $procByPid[[int]$w.Id] = $w }
+  $ppidMap = @{}
+  try { foreach ($cp in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId)) { $ppidMap[[int]$cp.ProcessId] = [int]$cp.ParentProcessId } } catch { }
   foreach ($pr in $all) {
     $id = [int]$pr.Id
     if ($anc.ContainsKey($id)) { continue }
@@ -397,6 +396,25 @@ function Get-Snapshot {
     try { $p = $pr.Path } catch { }
     if (-not $p) { continue }
     $prod = Get-Product @($p, [string]$pr.ProcessName)
+    # WebView2 子进程：若父进程是白名单产品（远控/杀毒/手机互联）或 WorkBuddy 自己，则跟随父进程，不误杀
+    if ([string]$pr.ProcessName -eq 'msedgewebview2') {
+      $cur = $id; $guard = 0; $inherited = $null; $ownedByWb = $false
+      while ($ppidMap.ContainsKey($cur) -and $guard -lt 6) {
+        $cur = $ppidMap[$cur]; $guard++
+        $par = $procByPid[$cur]
+        if (-not $par) { break }
+        if ([string]$par.ProcessName -like 'WorkBuddyAI*') { $ownedByWb = $true; break }
+        if (@('SearchHost','StartMenuExperienceHost','ShellExperienceHost','TextInputHost','LockApp','ApplicationFrameHost') -contains [string]$par.ProcessName) { $ownedByWb = $true; break }
+        if ([string]$par.ProcessName -ne 'msedgewebview2') {
+          $pp = $null
+          try { $pp = $par.Path } catch { }
+          $inherited = Get-Product @($pp, [string]$par.ProcessName)
+          break
+        }
+      }
+      if ($ownedByWb) { continue }
+      if ($inherited) { $prod = $inherited }
+    }
     $snap.Processes += [pscustomobject]@{ Id=$id; Name=[string]$pr.ProcessName; Path=[string]$p; MB=[math]::Round($pr.WorkingSet64 / 1MB, 0); HasWindow=($pr.MainWindowHandle -ne 0); Product=$prod }
   }
 
@@ -417,10 +435,9 @@ function Select-KeepProducts($snap) {
     if ($item.Product -and $item.Product.Kind -ne 'Phone') { $found[$item.Product.Name] = $true }
   }
 
-  foreach ($kind in @('Remote','AV','Wallpaper')) {
+  foreach ($kind in @('Remote','AV')) {
     $label = '远控软件'
     if ($kind -eq 'AV') { $label = '杀毒软件' }
-    if ($kind -eq 'Wallpaper') { $label = '壁纸引擎' }
 
     $cands = @()
     foreach ($prod in $script:AllProducts) {
@@ -464,7 +481,9 @@ function Select-KeepProducts($snap) {
 }
 
 # ================= 生成清理清单 =================
-function Build-Plan($snap, $keep) {
+# Mode=Normal：保留 手机互联(临时关)/远控/杀毒，其余永久关闭
+# Mode=Game  ：只保留杀毒，其余全部临时关闭（下次登录自动恢复）
+function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
   $plan = @{
     SvcPermanent=@(); SvcTemp=@();
     TaskPermanent=@(); TaskTemp=@();
@@ -472,6 +491,41 @@ function Build-Plan($snap, $keep) {
     AppPermanent=@(); AppTemp=@();
     ProcPermanent=@(); ProcTemp=@();
     GuardKept=@()
+  }
+
+  if ($Mode -eq 'Game') {
+    foreach ($s in $snap.Services) {
+      if ($s.StartMode -eq 'Disabled') { continue }
+      if ($s.StartMode -ne 'Auto' -and $s.State -ne 'Running') { continue }
+      if (Test-KeepPath $s.Exe) { continue }
+      if ($s.Product -and $s.Product.Kind -eq 'AV' -and $keep.ContainsKey($s.Product.Name)) { continue }
+      $plan.SvcTemp += $s
+    }
+    foreach ($t in $snap.Tasks) {
+      if ($t.State -eq 'Disabled') { continue }
+      $need = $false
+      foreach ($e in $t.Exes) { if (-not (Test-KeepPath $e)) { $need = $true } }
+      if (-not $need) { continue }
+      if ($t.Product -and $t.Product.Kind -eq 'AV' -and $keep.ContainsKey($t.Product.Name)) { continue }
+      $plan.TaskTemp += $t
+    }
+    foreach ($e in $snap.RunEntries) {
+      if (Test-KeepPath $e.Exe) { continue }
+      if ($e.Product -and $e.Product.Kind -eq 'AV' -and $keep.ContainsKey($e.Product.Name)) { continue }
+      $plan.RunTemp += $e
+    }
+    foreach ($a in $snap.AppStartups) {
+      if ($a.Product -and $a.Product.Kind -eq 'AV' -and $keep.ContainsKey($a.Product.Name)) { continue }
+      $plan.AppTemp += $a
+    }
+    foreach ($p in $snap.Processes) {
+      if ($p.HasWindow) { continue }
+      if (Test-KeepName $p.Name $KeepProcessNames) { continue }
+      if (Test-KeepPath $p.Path) { continue }
+      if ($p.Product -and $p.Product.Kind -eq 'AV' -and $keep.ContainsKey($p.Product.Name)) { continue }
+      $plan.ProcTemp += $p
+    }
+    return $plan
   }
 
   foreach ($s in $snap.Services) {
@@ -537,8 +591,9 @@ function Build-Plan($snap, $keep) {
   return $plan
 }
 
-function Show-Plan($plan) {
+function Show-Plan($plan, [string]$Mode = 'Normal') {
   Write-Host ''
+  if ($Mode -ne 'Game') {
   Write-Host '将永久关闭（不恢复）：' -ForegroundColor Yellow
   $any = $false
   if ($plan.SvcPermanent.Count -gt 0) {
@@ -575,9 +630,14 @@ function Show-Plan($plan) {
     Write-Host '疑似远控/未识别但已保护（不清理）：' -ForegroundColor Green
     foreach ($g in ($plan.GuardKept | Select-Object -Unique)) { Write-Host ("  {0}" -f $g) }
   }
+  }
 
   Write-Host ''
-  Write-Host '将临时关闭（手机驱动，重启登录后自动恢复）：' -ForegroundColor Yellow
+  if ($Mode -eq 'Game') {
+    Write-Host '游戏模式：将临时关闭以下全部项目（下次登录自动恢复）：' -ForegroundColor Yellow
+  } else {
+    Write-Host '将临时关闭（手机互联，重启登录后自动恢复）：' -ForegroundColor Yellow
+  }
   $any2 = $false
   if ($plan.SvcTemp.Count -gt 0) {
     $any2 = $true
@@ -602,7 +662,9 @@ function Show-Plan($plan) {
   if ($plan.ProcTemp.Count -gt 0) {
     $any2 = $true
     $names = @($plan.ProcTemp | ForEach-Object { $_.Name })
-    Write-Host ("  手机相关进程 {0} 个：{1}" -f $plan.ProcTemp.Count, ($names -join '、'))
+    $procLabel = '后台进程'
+    if ($Mode -ne 'Game') { $procLabel = '手机相关进程' }
+    Write-Host ("  {0} {1} 个：{2}" -f $procLabel, $plan.ProcTemp.Count, ($names -join '、'))
   }
   if (-not $any2) { Write-Host '  （无）' -ForegroundColor DarkGray }
 }
@@ -611,21 +673,47 @@ function Show-Plan($plan) {
 function Invoke-Clean {
   $script:AllProducts = @($Products) + @(Get-AvExtraProducts)
   $s = Load-State
-  $snap = Get-Snapshot
 
   Write-Host ''
   Write-Host '========== 内存减负工具 ==========' -ForegroundColor Cyan
-  Write-Host '白名单：远控软件 / 杀毒软件 / 壁纸引擎 / 系统与驱动组件'
+  Write-Host '  1. 普通减负：保留 手机互联 / 远控 / 杀毒，其余永久关闭'
+  Write-Host '  2. 游戏模式：只保留杀毒，其余全部临时关闭（下次登录自动恢复）'
   Write-Host ''
 
-  $keep = Select-KeepProducts $snap
-  $plan = Build-Plan $snap $keep
-  Show-Plan $plan
+  $m = $Mode
+  if ($m -ne 'Normal' -and $m -ne 'Game') {
+    $ansM = (Read-Host '请选择模式：输入 1 或 2（直接回车 = 1 普通减负）').Trim()
+    if ($ansM -eq '2' -or $ansM -eq 'Game' -or $ansM -eq '游戏模式') { $m = 'Game' } else { $m = 'Normal' }
+  }
+
+  $snap = Get-Snapshot
+  if ($m -eq 'Game') {
+    Write-Host ''
+    Write-Host '当前：游戏模式（只保留杀毒软件，其余临时关闭，下次登录自动恢复）' -ForegroundColor Cyan
+    $keep = @{}
+    $foundAv = @()
+    foreach ($it in @($snap.Services) + @($snap.Tasks) + @($snap.RunEntries) + @($snap.AppStartups) + @($snap.Processes)) {
+      if ($it.Product -and $it.Product.Kind -eq 'AV' -and ($foundAv -notcontains $it.Product.Name)) { $foundAv += $it.Product.Name }
+    }
+    foreach ($n in $foundAv) { $keep[$n] = $true }
+    if ($foundAv.Count -gt 0) {
+      Write-Host ("  保留杀毒软件：{0}" -f ($foundAv -join '、')) -ForegroundColor Green
+    } else {
+      Write-Host '  未检测到杀毒软件（将不做保留）' -ForegroundColor DarkGray
+    }
+  } else {
+    Write-Host ''
+    Write-Host '当前：普通减负（保留 手机互联 / 远控 / 杀毒；其余永久关闭）' -ForegroundColor Cyan
+    $keep = Select-KeepProducts $snap
+  }
+
+  $plan = Build-Plan $snap $keep $m
+  Show-Plan $plan $m
 
   $pending = $s.Services.Count + $s.Tasks.Count + $s.RunEntries.Count + $s.AppStartup.Count
   if ($pending -gt 0) {
     Write-Host ''
-    Write-Host ("提示：上次临时关闭的 {0} 项手机驱动将在下次登录时自动恢复。" -f $pending) -ForegroundColor DarkGray
+    Write-Host ("提示：上次临时关闭的 {0} 项将在下次登录时自动恢复。" -f $pending) -ForegroundColor DarkGray
   }
 
   if ($DryRun) {
@@ -642,13 +730,13 @@ function Invoke-Clean {
   if ($tempCount -gt 0) {
     try {
       Register-AutoRestore
-      Write-Host '  [就绪] 已登记手机驱动重启自动恢复' -ForegroundColor DarkGray
+      Write-Host '  [就绪] 已登记下次登录自动恢复' -ForegroundColor DarkGray
     } catch {
       Write-Host "  [警告] 登记重启自动恢复失败：$($_.Exception.Message)" -ForegroundColor Yellow
     }
   }
 
-  # ---- 手机驱动（临时，先记录再动手） ----
+  # ---- 临时关闭项（先记录再动手） ----
   foreach ($t in $plan.TaskTemp) {
     if (-not (Has-Item $s.Tasks 'TaskName' $t.TaskName)) {
       $s.Tasks += @{ TaskPath=$t.TaskPath; TaskName=$t.TaskName; State=$t.State }
@@ -738,8 +826,13 @@ function Invoke-Clean {
 
   Save-State $s
   Write-Host ''
-  Write-Host ("清理完成：永久关闭 {0} 项；临时关闭手机驱动 {1} 项（重启登录后自动恢复）。" -f $nPerm, $tempCount) -ForegroundColor Cyan
-  Write-Log ("清理完成：永久 {0} 项，临时(手机驱动) {1} 项" -f $nPerm, $tempCount)
+  if ($m -eq 'Game') {
+    Write-Host ("游戏模式完成：临时关闭 {0} 项 + 结束 {1} 个后台进程，下次登录后自动恢复。" -f $tempCount, $killed) -ForegroundColor Cyan
+    Write-Log ("游戏模式完成：临时 {0} 项，结束进程 {1} 个（下次登录自动恢复）" -f $tempCount, $killed)
+  } else {
+    Write-Host ("清理完成：永久关闭 {0} 项；临时关闭手机互联 {1} 项（重启登录后自动恢复）。" -f $nPerm, $tempCount) -ForegroundColor Cyan
+    Write-Log ("清理完成：永久 {0} 项，临时(手机互联) {1} 项" -f $nPerm, $tempCount)
+  }
   try {
     $permSvc = @($plan.SvcPermanent | ForEach-Object { $_.Name }) -join ', '
     $permTask = @($plan.TaskPermanent | ForEach-Object { $_.TaskName }) -join ', '
