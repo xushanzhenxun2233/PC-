@@ -33,7 +33,12 @@
       任务与自启：路径含 Siemens / Automation License Manager / SIMATIC /
       PLCSIM / WinCC / TIA Portal / STEP 7 的一律保留，任何模式都不清理
     - 兜底保护：名称/路径/描述命中远控关键词但不在目录里的，一律跳过不清理
-      （计划清单里会单独列出"疑似远控/未识别但已保护"）
+      （计划清单里会单独列出"受保护（远控 / 授权许可相关，不清理）"）
+    - 授权许可保护：任何模式都不清理可能跟软件授权有关的组件，命中以下关键词即跳过：
+      FlexNet/FlexLM/Flexera/lmgrd/lmadmin、Sentinel/HASP/hasplms/SafeNet、
+      CodeMeter/Wibu、lservnt/RLM/Reprise、License Manager/Licensing/LicenseService、
+      AdskLicensing/AGMService/Adobe Genuine、MathWorks、NILicense、osppsvc、
+      ClickToRunSvc、OfficeSoftwareProtection，以及名称含 授权/许可/加密锁/加密狗 的
   普通减负永久关闭（不恢复）：
     - 其他第三方服务、计划任务、开机自启、商店应用启动项、无窗口后台进程
     - 壁纸引擎、模拟器（MuMu 等）同样按第三方软件永久关闭
