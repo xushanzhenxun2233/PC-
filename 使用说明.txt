@@ -29,6 +29,9 @@
       AnyDesk、RustDesk 等；UU远程的真实程序名是 GameViewer）
     - 杀毒软件（卡巴斯基、火绒、360、电脑管家等）
     - 系统组件 / 驱动组件 / 电脑自带组件 / 有窗口的程序
+    - 西门子博图 / STEP 7 / Automation License Manager（ALM）相关服务、
+      任务与自启：路径含 Siemens / Automation License Manager / SIMATIC /
+      PLCSIM / WinCC / TIA Portal / STEP 7 的一律保留，任何模式都不清理
     - 兜底保护：名称/路径/描述命中远控关键词但不在目录里的，一律跳过不清理
       （计划清单里会单独列出"疑似远控/未识别但已保护"）
   普通减负永久关闭（不恢复）：
