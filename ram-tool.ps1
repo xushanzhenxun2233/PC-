@@ -37,7 +37,8 @@ $Products = @(
   # --- 远控 ---
   @{ Kind='Remote'; Name='ToDesk';               Pat=@('*ToDesk*') },
   @{ Kind='Remote'; Name='向日葵（AweSun）';     Pat=@('*AweSun*','*Sunlogin*','*Oray\*','*向日葵*') },
-  @{ Kind='Remote'; Name='UU远程';               Pat=@('*UU远程*','*UURemote*','*UU Remote*','*NetEase\UU*','*uu_remote*','*UURemoteService*') },
+  @{ Kind='Remote'; Name='UU远程';               Pat=@('*UU远程*','*UURemote*','*UU Remote*','*NetEase\UU*','*uu_remote*','*UURemoteService*','*GameViewer*','*\UU\*') },
+  @{ Kind='Remote'; Name='MuMu 远程';            Pat=@('*MuMuRemote*') },
   @{ Kind='Remote'; Name='TeamViewer';           Pat=@('*TeamViewer*') },
   @{ Kind='Remote'; Name='AnyDesk';              Pat=@('*AnyDesk*') },
   @{ Kind='Remote'; Name='RustDesk';             Pat=@('*RustDesk*') },
@@ -80,9 +81,19 @@ $KeepPathPatterns = @(
   '*Synaptics*','*ELAN*','*Conexant*','*CxAudio*','*Creative\*','*Windows Defender*','*Microsoft Security*'
 )
 
+# 兜底保护：只要名称 / 路径 / 描述命中这些关键词，即使不在 $Products 白名单里，
+# 也一律按"疑似远控"跳过，绝不停用、绝不结束进程（防止品牌改名 / 换壳被误杀）。
+$RemoteGuardPatterns = @(
+  '*ToDesk*','*AweSun*','*Sunlogin*','*Oray*','*向日葵*','*远程控制*','*远程协助*','*远程桌面*',
+  '*UURemote*','*UU远程*','*uu_remote*','*GameViewer*','*MuMuRemote*','*TeamViewer*','*AnyDesk*',
+  '*RustDesk*','*Parsec*','*Splashtop*','*TightVNC*','*RealVNC*','*UltraVNC*','*winvnc*','*tvnserver*',
+  '*Sangfor*','*EasyConnect*','*AnyViewer*','*AirDroid*','*DeskIn*','*ZohoAssist*','*GoToAssist*',
+  '*LogMeIn*','*remoting_host*','*向日葵*','*NetEase\UU*','*\UU\*'
+)
+
 # 进程名（系统 / 自身，永不结束）
 $KeepProcessNames = @(
-  'explorer','dwm','Taskmgr','powershell','pwsh','cmd','conhost','WindowsTerminal','OpenConsole','WorkBuddyAI'
+  'explorer','dwm','Taskmgr','powershell','pwsh','cmd','conhost','WindowsTerminal','OpenConsole','WorkBuddyAI*','sandbox-*','editor_sdk'
 )
 
 # 系统自带商店应用包前缀（保留）
@@ -226,6 +237,16 @@ function Test-KeepPath([string]$path) {
 function Test-KeepName([string]$name, [string[]]$patterns) {
   if (-not $name) { return $false }
   foreach ($pat in $patterns) { if ($name -like $pat) { return $true } }
+  return $false
+}
+
+function Test-RemoteGuard([string[]]$texts) {
+  foreach ($t in $texts) {
+    if (-not $t) { continue }
+    foreach ($pat in $RemoteGuardPatterns) {
+      if ($t -like $pat) { return $true }
+    }
+  }
   return $false
 }
 
@@ -449,7 +470,8 @@ function Build-Plan($snap, $keep) {
     TaskPermanent=@(); TaskTemp=@();
     RunPermanent=@(); RunTemp=@();
     AppPermanent=@(); AppTemp=@();
-    ProcPermanent=@(); ProcTemp=@()
+    ProcPermanent=@(); ProcTemp=@();
+    GuardKept=@()
   }
 
   foreach ($s in $snap.Services) {
@@ -458,6 +480,8 @@ function Build-Plan($snap, $keep) {
     if ($s.Product) {
       if ($s.Product.Kind -eq 'Phone') { $plan.SvcTemp += $s; continue }
       if ($keep.ContainsKey($s.Product.Name)) { continue }
+    } elseif (Test-RemoteGuard @($s.Exe, $s.PathName, $s.Name, $s.DisplayName)) {
+      $plan.GuardKept += ("服务 {0}（{1}）" -f $s.Name, $s.DisplayName); continue
     }
     $plan.SvcPermanent += $s
   }
@@ -470,6 +494,8 @@ function Build-Plan($snap, $keep) {
     if ($t.Product) {
       if ($t.Product.Kind -eq 'Phone') { $plan.TaskTemp += $t; continue }
       if ($keep.ContainsKey($t.Product.Name)) { continue }
+    } elseif (Test-RemoteGuard (@($t.Exes) + @([string]$t.TaskName))) {
+      $plan.GuardKept += ("计划任务 {0}" -f $t.TaskName); continue
     }
     $plan.TaskPermanent += $t
   }
@@ -479,6 +505,8 @@ function Build-Plan($snap, $keep) {
     if ($e.Product) {
       if ($e.Product.Kind -eq 'Phone') { $plan.RunTemp += $e; continue }
       if ($keep.ContainsKey($e.Product.Name)) { continue }
+    } elseif (Test-RemoteGuard @($e.Exe, $e.Value, $e.Name)) {
+      $plan.GuardKept += ("开机自启 {0}\{1}" -f $e.Hive, $e.Name); continue
     }
     $plan.RunPermanent += $e
   }
@@ -487,6 +515,8 @@ function Build-Plan($snap, $keep) {
     if ($a.Product) {
       if ($a.Product.Kind -eq 'Phone') { $plan.AppTemp += $a; continue }
       if ($keep.ContainsKey($a.Product.Name)) { continue }
+    } elseif (Test-RemoteGuard @($a.Name)) {
+      $plan.GuardKept += ("应用启动 {0}" -f $a.Name); continue
     }
     $plan.AppPermanent += $a
   }
@@ -498,6 +528,8 @@ function Build-Plan($snap, $keep) {
     if ($p.Product) {
       if ($p.Product.Kind -eq 'Phone') { $plan.ProcTemp += $p; continue }
       if ($keep.ContainsKey($p.Product.Name)) { continue }
+    } elseif (Test-RemoteGuard @($p.Path, $p.Name)) {
+      $plan.GuardKept += ("进程 {0}" -f $p.Name); continue
     }
     $plan.ProcPermanent += $p
   }
@@ -538,6 +570,11 @@ function Show-Plan($plan) {
     Write-Host ("  后台进程 {0} 个：{1}" -f $plan.ProcPermanent.Count, ($names -join '、'))
   }
   if (-not $any) { Write-Host '  （无）' -ForegroundColor DarkGray }
+  if ($plan.GuardKept.Count -gt 0) {
+    Write-Host ''
+    Write-Host '疑似远控/未识别但已保护（不清理）：' -ForegroundColor Green
+    foreach ($g in ($plan.GuardKept | Select-Object -Unique)) { Write-Host ("  {0}" -f $g) }
+  }
 
   Write-Host ''
   Write-Host '将临时关闭（手机驱动，重启登录后自动恢复）：' -ForegroundColor Yellow
@@ -703,6 +740,13 @@ function Invoke-Clean {
   Write-Host ''
   Write-Host ("清理完成：永久关闭 {0} 项；临时关闭手机驱动 {1} 项（重启登录后自动恢复）。" -f $nPerm, $tempCount) -ForegroundColor Cyan
   Write-Log ("清理完成：永久 {0} 项，临时(手机驱动) {1} 项" -f $nPerm, $tempCount)
+  try {
+    $permSvc = @($plan.SvcPermanent | ForEach-Object { $_.Name }) -join ', '
+    $permTask = @($plan.TaskPermanent | ForEach-Object { $_.TaskName }) -join ', '
+    $permRun = @($plan.RunPermanent | ForEach-Object { $_.Hive + '\' + $_.Name }) -join ', '
+    $permProc = @($plan.ProcPermanent | ForEach-Object { $_.Name } | Select-Object -Unique) -join ', '
+    Write-Log ("  永久停用服务：[{0}] 任务：[{1}] 自启：[{2}] 进程：[{3}]" -f $permSvc, $permTask, $permRun, $permProc)
+  } catch { }
 }
 
 # ================= 登录时自动恢复手机驱动 =================
