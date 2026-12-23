@@ -87,6 +87,16 @@ $RemoteGuardPatterns = @(
   '*LogMeIn*','*remoting_host*','*向日葵*','*NetEase\UU*','*\UU\*'
 )
 
+# 授权 / 许可相关保护：只要名称、路径、显示名命中这些关键词，任何模式都不停用、不结束进程
+$LicenseGuardPatterns = @(
+  '*FlexNet*','*FlexLM*','*Flexera*','*lmgrd*','*lmadmin*','*lmutil*','*LicenseServer*','*License Server*',
+  '*Sentinel*','*HASP*','*hasplms*','*aksdf*','*spnsrvnt*','*SafeNet*','*CodeMeter*','*Wibu*','*WibuKey*',
+  '*lservnt*','*RLM*','*Reprise*','*License Manager*','*Licensing*','*LicenseService*','*License Service*',
+  '*AdskLicensing*','*Autodesk Desktop Licensing*','*AGMService*','*Adobe Genuine*','*MathWorks*',
+  '*NILicense*','*nilmservice*','*osppsvc*','*ClickToRunSvc*','*OfficeSoftwareProtection*',
+  '*授权*','*许可*','*加密锁*','*加密狗*','*dongle*'
+)
+
 # 永远清理（任何模式都永久关闭、不随游戏模式恢复；MuMu 模拟器/远程一律不要）
 $AlwaysRemovePatterns = @(
   '*MuMuRemote*','*MuMuPlayer*','*MuMu\nx_main*','*\Netease\MuMu\*','*MuMu模拟器*'
@@ -245,6 +255,16 @@ function Test-RemoteGuard([string[]]$texts) {
   foreach ($t in $texts) {
     if (-not $t) { continue }
     foreach ($pat in $RemoteGuardPatterns) {
+      if ($t -like $pat) { return $true }
+    }
+  }
+  return $false
+}
+
+function Test-LicenseGuard([string[]]$texts) {
+  foreach ($t in $texts) {
+    if (-not $t) { continue }
+    foreach ($pat in $LicenseGuardPatterns) {
       if ($t -like $pat) { return $true }
     }
   }
@@ -514,6 +534,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
       if ($s.StartMode -eq 'Disabled') { continue }
       if ($s.StartMode -ne 'Auto' -and $s.State -ne 'Running') { continue }
       if (Test-KeepPath $s.Exe) { continue }
+      if (Test-LicenseGuard @($s.Exe, $s.PathName, $s.Name, $s.DisplayName)) { $plan.GuardKept += ("授权相关 服务 {0}（{1}）" -f $s.Name, $s.DisplayName); continue }
       if ($s.Product -and $s.Product.Kind -eq 'AV' -and $keep.ContainsKey($s.Product.Name)) { continue }
       if (Test-AlwaysRemove @($s.Exe, $s.PathName, $s.Name, $s.DisplayName)) { $plan.SvcPermanent += $s; continue }
       $plan.SvcTemp += $s
@@ -523,17 +544,20 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
       $need = $false
       foreach ($e in $t.Exes) { if (-not (Test-KeepPath $e)) { $need = $true } }
       if (-not $need) { continue }
+      if (Test-LicenseGuard (@($t.Exes) + @([string]$t.TaskName))) { $plan.GuardKept += ("授权相关 计划任务 {0}" -f $t.TaskName); continue }
       if ($t.Product -and $t.Product.Kind -eq 'AV' -and $keep.ContainsKey($t.Product.Name)) { continue }
       if (Test-AlwaysRemove (@($t.Exes) + @([string]$t.TaskName))) { $plan.TaskPermanent += $t; continue }
       $plan.TaskTemp += $t
     }
     foreach ($e in $snap.RunEntries) {
       if (Test-KeepPath $e.Exe) { continue }
+      if (Test-LicenseGuard @($e.Exe, $e.Value, $e.Name)) { $plan.GuardKept += ("授权相关 开机自启 {0}\{1}" -f $e.Hive, $e.Name); continue }
       if ($e.Product -and $e.Product.Kind -eq 'AV' -and $keep.ContainsKey($e.Product.Name)) { continue }
       if (Test-AlwaysRemove @($e.Exe, $e.Value, $e.Name)) { $plan.RunPermanent += $e; continue }
       $plan.RunTemp += $e
     }
     foreach ($a in $snap.AppStartups) {
+      if (Test-LicenseGuard @($a.Name)) { $plan.GuardKept += ("授权相关 应用启动 {0}" -f $a.Name); continue }
       if ($a.Product -and $a.Product.Kind -eq 'AV' -and $keep.ContainsKey($a.Product.Name)) { continue }
       if (Test-AlwaysRemove @($a.Name)) { $plan.AppPermanent += $a; continue }
       $plan.AppTemp += $a
@@ -542,6 +566,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
       if ($p.HasWindow) { continue }
       if (Test-KeepName $p.Name $KeepProcessNames) { continue }
       if (Test-KeepPath $p.Path) { continue }
+      if (Test-LicenseGuard @($p.Path, $p.Name)) { $plan.GuardKept += ("授权相关 进程 {0}" -f $p.Name); continue }
       if ($p.Product -and $p.Product.Kind -eq 'AV' -and $keep.ContainsKey($p.Product.Name)) { continue }
       if (Test-AlwaysRemove @($p.Path, $p.Name)) { $plan.ProcPermanent += $p; continue }
       $plan.ProcTemp += $p
@@ -552,6 +577,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
   foreach ($s in $snap.Services) {
     if ($s.StartMode -ne 'Auto') { continue }
     if (Test-KeepPath $s.Exe) { continue }
+    if (Test-LicenseGuard @($s.Exe, $s.PathName, $s.Name, $s.DisplayName)) { $plan.GuardKept += ("授权相关 服务 {0}（{1}）" -f $s.Name, $s.DisplayName); continue }
     if ($s.Product) {
       if ($s.Product.Kind -eq 'Phone') { $plan.SvcTemp += $s; continue }
       if ($keep.ContainsKey($s.Product.Name)) { continue }
@@ -566,6 +592,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
     $need = $false
     foreach ($e in $t.Exes) { if (-not (Test-KeepPath $e)) { $need = $true } }
     if (-not $need) { continue }
+    if (Test-LicenseGuard (@($t.Exes) + @([string]$t.TaskName))) { $plan.GuardKept += ("授权相关 计划任务 {0}" -f $t.TaskName); continue }
     if ($t.Product) {
       if ($t.Product.Kind -eq 'Phone') { $plan.TaskTemp += $t; continue }
       if ($keep.ContainsKey($t.Product.Name)) { continue }
@@ -577,6 +604,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
 
   foreach ($e in $snap.RunEntries) {
     if (Test-KeepPath $e.Exe) { continue }
+    if (Test-LicenseGuard @($e.Exe, $e.Value, $e.Name)) { $plan.GuardKept += ("授权相关 开机自启 {0}\{1}" -f $e.Hive, $e.Name); continue }
     if ($e.Product) {
       if ($e.Product.Kind -eq 'Phone') { $plan.RunTemp += $e; continue }
       if ($keep.ContainsKey($e.Product.Name)) { continue }
@@ -587,6 +615,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
   }
 
   foreach ($a in $snap.AppStartups) {
+    if (Test-LicenseGuard @($a.Name)) { $plan.GuardKept += ("授权相关 应用启动 {0}" -f $a.Name); continue }
     if ($a.Product) {
       if ($a.Product.Kind -eq 'Phone') { $plan.AppTemp += $a; continue }
       if ($keep.ContainsKey($a.Product.Name)) { continue }
@@ -600,6 +629,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
     if ($p.HasWindow) { continue }
     if (Test-KeepName $p.Name $KeepProcessNames) { continue }
     if (Test-KeepPath $p.Path) { continue }
+    if (Test-LicenseGuard @($p.Path, $p.Name)) { $plan.GuardKept += ("授权相关 进程 {0}" -f $p.Name); continue }
     if ($p.Product) {
       if ($p.Product.Kind -eq 'Phone') { $plan.ProcTemp += $p; continue }
       if ($keep.ContainsKey($p.Product.Name)) { continue }
@@ -649,7 +679,7 @@ function Show-Plan($plan, [string]$Mode = 'Normal') {
   if (-not $any) { Write-Host '  （无）' -ForegroundColor DarkGray }
   if ($plan.GuardKept.Count -gt 0) {
     Write-Host ''
-    Write-Host '疑似远控/未识别但已保护（不清理）：' -ForegroundColor Green
+    Write-Host '受保护（远控 / 授权许可相关，不清理）：' -ForegroundColor Green
     foreach ($g in ($plan.GuardKept | Select-Object -Unique)) { Write-Host ("  {0}" -f $g) }
   }
   }
