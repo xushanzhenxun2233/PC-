@@ -86,6 +86,11 @@ $RemoteGuardPatterns = @(
   '*LogMeIn*','*remoting_host*','*向日葵*','*NetEase\UU*','*\UU\*'
 )
 
+# 永远清理（任何模式都永久关闭、不随游戏模式恢复；MuMu 模拟器/远程一律不要）
+$AlwaysRemovePatterns = @(
+  '*MuMuRemote*','*MuMuPlayer*','*MuMu\nx_main*','*\Netease\MuMu\*','*MuMu模拟器*'
+)
+
 # 进程名（系统 / 自身，永不结束）
 $KeepProcessNames = @(
   'explorer','dwm','Taskmgr','powershell','pwsh','cmd','conhost','WindowsTerminal','OpenConsole','WorkBuddyAI*','sandbox-*','editor_sdk'
@@ -239,6 +244,16 @@ function Test-RemoteGuard([string[]]$texts) {
   foreach ($t in $texts) {
     if (-not $t) { continue }
     foreach ($pat in $RemoteGuardPatterns) {
+      if ($t -like $pat) { return $true }
+    }
+  }
+  return $false
+}
+
+function Test-AlwaysRemove([string[]]$texts) {
+  foreach ($t in $texts) {
+    if (-not $t) { continue }
+    foreach ($pat in $AlwaysRemovePatterns) {
       if ($t -like $pat) { return $true }
     }
   }
@@ -499,6 +514,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
       if ($s.StartMode -ne 'Auto' -and $s.State -ne 'Running') { continue }
       if (Test-KeepPath $s.Exe) { continue }
       if ($s.Product -and $s.Product.Kind -eq 'AV' -and $keep.ContainsKey($s.Product.Name)) { continue }
+      if (Test-AlwaysRemove @($s.Exe, $s.PathName, $s.Name, $s.DisplayName)) { $plan.SvcPermanent += $s; continue }
       $plan.SvcTemp += $s
     }
     foreach ($t in $snap.Tasks) {
@@ -507,15 +523,18 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
       foreach ($e in $t.Exes) { if (-not (Test-KeepPath $e)) { $need = $true } }
       if (-not $need) { continue }
       if ($t.Product -and $t.Product.Kind -eq 'AV' -and $keep.ContainsKey($t.Product.Name)) { continue }
+      if (Test-AlwaysRemove (@($t.Exes) + @([string]$t.TaskName))) { $plan.TaskPermanent += $t; continue }
       $plan.TaskTemp += $t
     }
     foreach ($e in $snap.RunEntries) {
       if (Test-KeepPath $e.Exe) { continue }
       if ($e.Product -and $e.Product.Kind -eq 'AV' -and $keep.ContainsKey($e.Product.Name)) { continue }
+      if (Test-AlwaysRemove @($e.Exe, $e.Value, $e.Name)) { $plan.RunPermanent += $e; continue }
       $plan.RunTemp += $e
     }
     foreach ($a in $snap.AppStartups) {
       if ($a.Product -and $a.Product.Kind -eq 'AV' -and $keep.ContainsKey($a.Product.Name)) { continue }
+      if (Test-AlwaysRemove @($a.Name)) { $plan.AppPermanent += $a; continue }
       $plan.AppTemp += $a
     }
     foreach ($p in $snap.Processes) {
@@ -523,6 +542,7 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
       if (Test-KeepName $p.Name $KeepProcessNames) { continue }
       if (Test-KeepPath $p.Path) { continue }
       if ($p.Product -and $p.Product.Kind -eq 'AV' -and $keep.ContainsKey($p.Product.Name)) { continue }
+      if (Test-AlwaysRemove @($p.Path, $p.Name)) { $plan.ProcPermanent += $p; continue }
       $plan.ProcTemp += $p
     }
     return $plan
@@ -593,7 +613,8 @@ function Build-Plan($snap, $keep, [string]$Mode = 'Normal') {
 
 function Show-Plan($plan, [string]$Mode = 'Normal') {
   Write-Host ''
-  if ($Mode -ne 'Game') {
+  $permTotal = $plan.SvcPermanent.Count + $plan.TaskPermanent.Count + $plan.RunPermanent.Count + $plan.AppPermanent.Count + $plan.ProcPermanent.Count
+  if ($Mode -ne 'Game' -or $permTotal -gt 0) {
   Write-Host '将永久关闭（不恢复）：' -ForegroundColor Yellow
   $any = $false
   if ($plan.SvcPermanent.Count -gt 0) {
@@ -848,7 +869,9 @@ function Invoke-Restore {
   $total = $s.Services.Count + $s.Tasks.Count + $s.RunEntries.Count + $s.AppStartup.Count
   if ($total -eq 0) { Unregister-AutoRestore; return }
 
+  $skipCount = 0
   foreach ($e in $s.RunEntries) {
+    if (Test-AlwaysRemove @($e.Name, $e.Value)) { $skipCount++; continue }
     $rk = Open-RunKey $e.Hive $true
     if (-not $rk) { continue }
     try {
@@ -857,14 +880,17 @@ function Invoke-Restore {
     $rk.Close()
   }
   foreach ($a in $s.AppStartup) {
+    if (Test-AlwaysRemove @($a.Name)) { $skipCount++; continue }
     if (Test-Path -LiteralPath $a.Path) {
       try { Set-ItemProperty -LiteralPath $a.Path -Name State -Value ([int]$a.State) } catch { }
     }
   }
   foreach ($t in $s.Tasks) {
+    if (Test-AlwaysRemove @([string]$t.TaskName)) { $skipCount++; continue }
     try { Enable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop | Out-Null } catch { }
   }
   foreach ($sv in $s.Services) {
+    if (Test-AlwaysRemove @([string]$sv.Name)) { $skipCount++; continue }
     $startArg = 'demand'
     if ($sv.StartMode -eq 'Auto') { $startArg = 'auto' } elseif ($sv.StartMode -eq 'Disabled') { $startArg = 'disabled' }
     & sc.exe config $sv.Name start= $startArg | Out-Null
@@ -873,7 +899,7 @@ function Invoke-Restore {
 
   Save-State (New-State)
   Unregister-AutoRestore
-  Write-Log ("登录自动恢复手机驱动：服务 {0} 个、自启项 {1} 个、计划任务 {2} 个、应用启动 {3} 个" -f $s.Services.Count, $s.RunEntries.Count, $s.Tasks.Count, $s.AppStartup.Count)
+  Write-Log ("登录自动恢复：服务 {0} 个、自启项 {1} 个、计划任务 {2} 个、应用启动 {3} 个；永久清理项跳过 {4} 个" -f $s.Services.Count, $s.RunEntries.Count, $s.Tasks.Count, $s.AppStartup.Count, $skipCount)
 }
 
 # ================= 入口 =================
