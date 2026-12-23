@@ -73,7 +73,8 @@ $Products = @(
 $KeepPathPatterns = @(
   '*\AMD\*','*AMD\CNext*','*Radeon*','*Realtek*','*\Intel\*','*NVIDIA*','*Dolby*','*DTS\*','*DTSAPO*','*WavesSys*','*Nahimic*',
   '*Logitech*','*LGHUB*','*lghub*','*Razer*','*Corsair*','*SteelSeries*','*\HP\*','*OMEN*','*\Dell\*','*Lenovo*',
-  '*Synaptics*','*ELAN*','*Conexant*','*CxAudio*','*Creative\*','*Windows Defender*','*Microsoft Security*'
+  '*Synaptics*','*ELAN*','*Conexant*','*CxAudio*','*Creative\*','*Windows Defender*','*Microsoft Security*',
+  '*\Siemens\*','*Siemens*','*Automation License Manager*','*SIMATIC*','*PLCSIM*','*WinCC*','*TIA Portal*','*STEP 7*','*ALMService*','*almlogin*','*almapp*'
 )
 
 # 兜底保护：只要名称 / 路径 / 描述命中这些关键词，即使不在 $Products 白名单里，
